@@ -1,0 +1,21 @@
+# Build artifacts & temporary trace dumps
+build/
+*.o
+*.elf
+*.map
+*.exe
+*trace*.bin
+*dump*.bin
+
+# Proprietary stock firmware backups & official updater archives (DO NOT commit to public git)
+backup/
+*.zip
+TECHART_Updater*
+
+# Python cache & editor files
+__pycache__/
+*.pyc
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
