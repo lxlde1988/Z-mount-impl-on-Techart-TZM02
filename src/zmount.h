@@ -29,6 +29,7 @@ uint8_t zmount_shutdown_pending(void);
 uint8_t zmount_take_target(int32_t *out_target_raw);
 uint8_t zmount_peek_target(int32_t *out_target_raw);
 uint8_t zmount_take_home_req(void);
+void    zmount_set_locked(uint8_t locked);
 
 void    zmount_get_diag(struct zmount_diag_info *out);
 

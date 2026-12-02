@@ -285,7 +285,7 @@ static void check_video_af(void)
 		.boost_max           = 600u,
 		.duty_floor          = 240u,
 		.duty_max            = 1280u,
-		.tolerance           = 4,
+		.tolerance           = 6,
 		.settle_counts       = 16,
 		.end_lo              = 128,
 		.end_hi              = 6528,
@@ -295,7 +295,7 @@ static void check_video_af(void)
 		.total_ms            = 0u,
 		.pump                = count_pump,
 		.retarget_min        = 8,
-		.lock_hyst           = 8,
+		.lock_hyst           = 16,
 		.reverse_brake_ms    = 25u,
 		.reverse_brake_above = 1500,
 		.end_release         = 0u,
@@ -304,7 +304,7 @@ static void check_video_af(void)
 	struct servo_result r;
 	unsigned i;
 
-	/* 1. Small +23 step (boot=8 p16) + 60 Hz ±8 post-lock dither exits fast without ringing */
+	/* 1. Small +23 step (boot=8 p16) + 60 Hz ±16 post-lock dither exits fast without ringing */
 	setup_helios_plant();
 	sim_pos       = 3921.0;
 	cfg           = VIDEO_AF;
@@ -313,12 +313,25 @@ static void check_video_af(void)
 	stream_rt_idx = 0u;
 	for (i = 0u; i < 30u; i++) {
 		stream_rt[i].at_ms  = 65u + 16u * i;
-		stream_rt[i].target = 3944 + ((i & 1u) ? -8 : 8);
+		stream_rt[i].target = 3944 + ((i & 1u) ? -16 : 16);
 	}
 	servo_move_to(3944, &cfg, &r);
-	if (r.outcome != SERVO_OK || r.ms > 120u || r.peak_overshoot > 6
-	    || sim_pos < 3937.0 || sim_pos > 3951.0) {
+	if (r.outcome != SERVO_OK || r.ms > 120u || r.peak_overshoot > 8
+	    || sim_pos < 3935.0 || sim_pos > 3953.0) {
 		fail("video +23 + post-lock dither: %s ms=%u pos=%.1f over=%d",
+		     NAME[r.outcome], r.ms, sim_pos, (int)r.peak_overshoot);
+	}
+
+	/* 2. Extended close-focus high-stiction (+24 trim at breakaway=392) */
+	setup_helios_plant();
+	sim_breakaway   = 392;
+	sim_kinetic     = 210;
+	sim_kinetic_rev = 200;
+	sim_pos         = 5200.0;
+	servo_move_to(5224, &VIDEO_AF, &r);
+	if (r.outcome != SERVO_OK || r.peak_overshoot > 10
+	    || sim_pos < 5214.0 || sim_pos > 5234.0) {
+		fail("close-focus trim brk=392: %s ms=%u pos=%.1f over=%d",
 		     NAME[r.outcome], r.ms, sim_pos, (int)r.peak_overshoot);
 	}
 
@@ -367,7 +380,29 @@ static void check_video_af(void)
 		fail("video 60fps rev: %s ms=%u pos=%.1f over=%d",
 		     NAME[r.outcome], r.ms, sim_pos, (int)r.peak_overshoot);
 	}
-	printf("  video_af: post-lock silence + -705 damped + 30fps rack + 60fps rev OK\n");
+
+	/* 5. High-stiction / fast-coil limit-cycle regression (zf_trace_211.bin fit) */
+	{
+		static const int32_t STEP[] = { 15, 31, 60, 200, 1500 };
+		for (i = 0u; i < sizeof(STEP) / sizeof(STEP[0]); i++) {
+			setup_helios_plant();
+			sim_breakaway              = 320;
+			sim_kinetic                = 150;
+			sim_kinetic_rev            = 150;
+			sim_counts_per_ms_per_duty = 0.040;
+			sim_accel_k                = 0.050;
+			sim_pos                    = 2500.0;
+			servo_move_to(2500 + STEP[i], &VIDEO_AF, &r);
+			if (r.outcome != SERVO_OK || r.ms > 320u
+			    || sim_pos < 2500.0 + STEP[i] - 18.0
+			    || sim_pos > 2500.0 + STEP[i] + 18.0) {
+				fail("ringing +%d: %s ms=%u pos=%.1f over=%d",
+				     (int)STEP[i], NAME[r.outcome], r.ms,
+				     sim_pos, (int)r.peak_overshoot);
+			}
+		}
+	}
+	printf("  video_af: post-lock silence + -705 + 30fps/60fps + anti-ring OK\n");
 }
 
 int main(void)

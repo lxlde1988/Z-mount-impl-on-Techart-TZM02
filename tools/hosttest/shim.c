@@ -115,7 +115,7 @@ int32_t  abs_encoder_track(void) { return host_track_pos; }
 uint16_t abs_encoder_raw(void)   { return (uint16_t)(host_track_pos & ENC_COUNTS_MASK); }
 uint16_t abs_encoder_zpos(int32_t raw_pos)
 {
-	int32_t z = raw_pos >> 2;
+	int32_t z = (raw_pos + 2) >> 2;
 	if (z < 0) {
 		return 0u;
 	}

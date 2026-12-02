@@ -33,8 +33,8 @@
 #define MF_DEBOUNCE_MS     40u
 #define MF_DEADBAND        32
 #define AF_IDLE_RELEASE_MS 60u
-#define AF_WAKE_DEADBAND   8
-#define AF_LOCK_HYST       8
+#define AF_WAKE_DEADBAND   12
+#define AF_LOCK_HYST       16
 
 static const struct servo_cfg AF_CFG = {
 	.stop_ms             = 48u,
@@ -52,7 +52,7 @@ static const struct servo_cfg AF_CFG = {
 	.boost_max           = 600u,
 	.duty_floor          = 240u,
 	.duty_max            = MOTOR_DUTY_MAX,
-	.tolerance           = 4,
+	.tolerance           = 6,
 	.settle_counts       = 16,
 	.ends_settle         = 0u,
 	.end_lo              = (int32_t)Z_FOCUS_MIN << 2,
@@ -123,7 +123,7 @@ static void log_focus_result(const struct servo_result *r)
 	}
 	if (g_focus_page < PAGE_FOCUS0 + 6u || span >= 40
 	    || r->retargets >= 2u || r->outcome != SERVO_OK
-	    || r->peak_overshoot >= 16) {
+	    || r->peak_overshoot >= 16 || r->ms >= 80u) {
 		trail_focus(g_focus_page, r);
 		g_focus_page++;
 	}
@@ -322,6 +322,7 @@ int main(void)
 			motor_release();
 			g_motor_held = 0u;
 			g_af_locked  = 0u;
+			zmount_set_locked(0u);
 			if (!g_off_logged) {
 #ifndef TZM_NO_LOG
 				struct zmount_hw_snap snap;
@@ -338,6 +339,7 @@ int main(void)
 		dbg_service();
 
 		if (zmount_take_home_req()) {
+			zmount_set_locked(0u);
 			do_manual_home();
 			g_motor_held = 0u;
 			g_af_locked  = 0u;
@@ -346,8 +348,9 @@ int main(void)
 			continue;
 		}
 
-		if (!zmount_is_af()) {
+		if (!zmount_is_af() && g_af_locked) {
 			g_af_locked = 0u;
+			zmount_set_locked(0u);
 		}
 
 		if (zmount_take_target(&target_raw)) {
@@ -371,22 +374,25 @@ int main(void)
 						diff_lock = -diff_lock;
 					}
 					wake = (uint8_t)(diff_lock > AF_LOCK_HYST
-					                 || diff_pos > (AF_LOCK_HYST + af_cfg.tolerance + 2));
+					                 || diff_pos > (AF_LOCK_HYST + af_cfg.settle_counts + 10));
 				} else {
 					wake = (uint8_t)(diff_pos > AF_WAKE_DEADBAND);
 					if (!wake) {
 						g_af_locked     = 1u;
 						g_locked_target = clamped;
+						zmount_set_locked(1u);
 					}
 				}
 				if (wake) {
 					g_af_locked = 0u;
+					zmount_set_locked(0u);
 					servo_move_to(clamped, &af_cfg, &res);
 					g_motor_held    = 1u;
 					g_motor_idle_ms = millis();
 					if (res.outcome == SERVO_OK) {
 						g_af_locked     = 1u;
 						g_locked_target = res.target;
+						zmount_set_locked(1u);
 					}
 					log_focus_result(&res);
 				}

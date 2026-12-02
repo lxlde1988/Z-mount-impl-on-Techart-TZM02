@@ -51,6 +51,7 @@ static uint32_t g_move_count;
 static uint32_t g_last_cmd;
 static uint32_t g_last_telem_us;
 static uint16_t g_cur_zpos;
+static uint8_t  g_telem_locked;
 
 static const uint8_t *g_dbg_tx;
 static uint16_t       g_dbg_len;
@@ -226,6 +227,9 @@ static void handle_cmd_7e01(const uint8_t *rx)
 	}
 	if (g_state != prev) {
 		g_target_dirty = 0u;
+		if (g_state != Z_STATE_AF) {
+			g_telem_locked = 0u;
+		}
 	}
 }
 
@@ -494,6 +498,7 @@ void zmount_init(void)
 	g_dbg_last_state    = 0u;
 #endif
 	g_cur_zpos          = abs_encoder_zpos(abs_encoder_track());
+	g_telem_locked      = 0u;
 	g_last_telem_us     = micros();
 
 	z_pkt_1601_chal[1]  = 0x8Bu;
@@ -509,7 +514,14 @@ void zmount_poll(int32_t raw_pos)
 {
 	uint32_t now = micros();
 
-	g_cur_zpos = abs_encoder_zpos(raw_pos);
+	if (g_telem_locked) {
+		int32_t diff = raw_pos - ((int32_t)g_cur_zpos << 2);
+		if (diff >= 5 || diff <= -5) {
+			g_cur_zpos = abs_encoder_zpos(raw_pos);
+		}
+	} else {
+		g_cur_zpos = abs_encoder_zpos(raw_pos);
+	}
 	z_pkt_telem_1ms[2] = (uint8_t)(g_cur_zpos & 0xFFu);
 	z_pkt_telem_1ms[3] = (uint8_t)(g_cur_zpos >> 8);
 
@@ -590,6 +602,11 @@ uint8_t zmount_take_home_req(void)
 	}
 	g_home_req = 0u;
 	return 1u;
+}
+
+void zmount_set_locked(uint8_t locked)
+{
+	g_telem_locked = locked ? 1u : 0u;
 }
 
 void zmount_get_diag(struct zmount_diag_info *out)

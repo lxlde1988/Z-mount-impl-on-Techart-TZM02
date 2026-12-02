@@ -237,6 +237,31 @@ static void test_focus_telem_and_shutdown(void)
 		}
 	}
 
+	/* Locked telemetry ignores ±2 count boundary noise around 1002 -> 250/251,
+	 * then tracks immediately on >= 5 count slip or unlock. */
+	zmount_set_locked(1u);
+	host_us += 1100u;
+	zmount_poll(1002);
+	host_us += 1100u;
+	zmount_poll(1004);
+	{
+		uint16_t zpos_locked = (uint16_t)host_spi1_tx[host_spi1_n - 1][2]
+		                       | ((uint16_t)host_spi1_tx[host_spi1_n - 1][3] << 8);
+		if (zpos_locked != 250u) {
+			fail("locked telemetry flickered to %u on +4 noise", zpos_locked);
+		}
+	}
+	host_us += 1100u;
+	zmount_poll(1006); /* +6 >= 5 -> updates to 252 */
+	{
+		uint16_t zpos_slip = (uint16_t)host_spi1_tx[host_spi1_n - 1][2]
+		                     | ((uint16_t)host_spi1_tx[host_spi1_n - 1][3] << 8);
+		if (zpos_slip != 252u) {
+			fail("locked telemetry did not follow >=5 count slip (%u)", zpos_slip);
+		}
+	}
+	zmount_set_locked(0u);
+
 	/* MF state & CMD 0x7901 shutdown teardown. */
 	send_and_pump(cmd_7e_mf, sizeof(cmd_7e_mf));
 	if (!zmount_is_mf()) {

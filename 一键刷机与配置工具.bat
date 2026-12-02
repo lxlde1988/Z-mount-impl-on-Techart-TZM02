@@ -14,7 +14,7 @@ if errorlevel 1 (
 :Menu
 cls
 echo ============================================================================
-echo   天工 TECHART TZM-02 ^(徕卡 M 转尼康 Z^) 开源固件 v2.1.0 一键刷机与配置工具
+echo   天工 TECHART TZM-02 ^(徕卡 M 转尼康 Z^) 开源固件 v2.1.2 一键刷机与配置工具
 echo ============================================================================
 echo   [安全提示] 1. 刷机前请务必将转接环从相机机身与镜头上拆下，仅接 USB 后盖！
 echo              2. 每次刷写操作前，请先拔下 USB 线重新插上一次。
@@ -23,7 +23,7 @@ echo   [1] 检查 TZM-02 USB 连接状态与当前版本号
 echo   [2] 备份转接环内的原厂固件 ^(首次刷机前必做 -> backup\my_stock_app_0x5000.bin^)
 echo   [3] 查看当前固件内的 8 组手动镜头预设槽位
 echo   [4] 修改指定槽位的镜头名称、焦距与最大光圈 ^(免编译直接改固件^)
-echo   [5] 一键刷入 v2.1.0 开源正式版固件 ^(firmware\tzm02_release.bin^)
+echo   [5] 一键刷入 v2.1.2 开源正式版固件 ^(firmware\tzm02_release.bin^)
 echo   [6] 一键恢复已备份的原厂固件 ^(backup\my_stock_app_0x5000.bin^)
 echo   [0] 退出
 echo ============================================================================
@@ -86,9 +86,9 @@ goto Menu
 
 :DoFlashRelease
 echo.
-echo [准备刷入] firmware\tzm02_release.bin ^(v2.1.0 零闪存损耗正式版^)
+echo [准备刷入] firmware\tzm02_release.bin ^(v2.1.2 零闪存损耗正式版^)
 echo 请确认刚拔插过一次 USB 线 ^(即显示的版本号不是 0.0.0^)。
-python tools\tzmflash.py firmware\tzm02_release.bin --declare-version 2.1.0
+python tools\tzmflash.py firmware\tzm02_release.bin --declare-version 2.1.2
 echo.
 pause
 goto Menu
