@@ -1,0 +1,2 @@
+# Keep Windows batch scripts as exact CRLF/CP936 bytes across checkouts and archives.
+*.bat -text

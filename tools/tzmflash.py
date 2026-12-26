@@ -115,6 +115,7 @@ _setupapi.SetupDiGetDeviceInterfaceDetailW.argtypes = [
     ctypes.POINTER(wintypes.DWORD),
     ctypes.c_void_p,
 ]
+_setupapi.SetupDiDestroyDeviceInfoList.argtypes = [ctypes.c_void_p]
 _kernel32.CreateFileW.restype = ctypes.c_void_p
 _kernel32.CreateFileW.argtypes = [
     wintypes.LPCWSTR,
@@ -126,6 +127,20 @@ _kernel32.CreateFileW.argtypes = [
     ctypes.c_void_p,
 ]
 _kernel32.CreateEventW.restype = ctypes.c_void_p
+_kernel32.WriteFile.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    wintypes.DWORD,
+    ctypes.POINTER(wintypes.DWORD),
+    ctypes.POINTER(_OVERLAPPED),
+]
+_kernel32.ReadFile.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+    wintypes.DWORD,
+    ctypes.POINTER(wintypes.DWORD),
+    ctypes.POINTER(_OVERLAPPED),
+]
 _kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wintypes.DWORD]
 _kernel32.GetOverlappedResult.argtypes = [
     ctypes.c_void_p,
@@ -135,6 +150,7 @@ _kernel32.GetOverlappedResult.argtypes = [
 ]
 _kernel32.CancelIo.argtypes = [ctypes.c_void_p]
 _kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
+_hid.HidD_GetHidGuid.argtypes = [ctypes.POINTER(_GUID)]
 _hid.HidD_GetPreparsedData.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)]
 _hid.HidD_FreePreparsedData.argtypes = [ctypes.c_void_p]
 _hid.HidP_GetCaps.argtypes = [ctypes.c_void_p, ctypes.POINTER(_HIDP_CAPS)]

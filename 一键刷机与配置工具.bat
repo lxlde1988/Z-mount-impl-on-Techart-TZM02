@@ -1,34 +1,93 @@
 @echo off
-chcp 65001 >nul
-setlocal EnableDelayedExpansion
+chcp 936 >nul 2>&1
+setlocal EnableExtensions EnableDelayedExpansion
 cd /d "%~dp0"
+if errorlevel 1 goto DirFail
+
+if not exist "tools\tzmflash.py" goto MissingFiles
+if not exist "tools\tzmcfg.py" goto MissingFiles
+if not exist "firmware\tzm02_release.bin" goto MissingFiles
+goto CheckPython
+
+:DirFail
+echo [´íÎó] ÎŞ·¨ÇĞ»»µ½¹¤¾ßËùÔÚÄ¿Â¼£¬Çë½«Ñ¹Ëõ°ü½âÑ¹µ½³£¹æÎÄ¼ş¼ĞºóÖØÊÔ¡£
+pause
+exit /b 1
+
+:MissingFiles
+echo ============================================================================
+echo   [´íÎó] µ±Ç°Ä¿Â¼ÏÂÈ±ÉÙ±ØÒªµÄ¹¤¾ß»ò¹Ì¼şÎÄ¼ş£¡
+echo ============================================================================
+echo   µ±Ç°¹¤×÷Ä¿Â¼: %CD%
+echo   ÇëÈ·ÈÏÒÑ½«·¢²¼Ñ¹Ëõ°ü¡¾ÍêÕû½âÑ¹µ½ÎÄ¼ş¼Ğ¡¿ºóÔÙÔËĞĞ±¾¹¤¾ß£º
+echo     - ÇëÎğÖ±½ÓÔÚ ZIP Ñ¹Ëõ°üÔ¤ÀÀ´°¿ÚÖĞË«»÷ .bat ÎÄ¼ş£¡
+echo     - ½âÑ¹ºóÄ¿Â¼ÖĞÓ¦°üº¬ tools\ Óë firmware\ ÎÄ¼ş¼Ğ¡£
+echo ============================================================================
+echo.
+pause
+exit /b 1
 
 :CheckPython
-python --version >nul 2>&1
-if errorlevel 1 (
-    echo [é”™è¯¯] æœªæ£€æµ‹åˆ° Python ç¯å¢ƒï¼è¯·å…ˆå®‰è£… Python 3 ^(https://www.python.org/^) å¹¶å‹¾é€‰ "Add Python to PATH"ã€‚
-    pause
-    exit /b 1
-)
+set "PY="
+set "PY_VER="
+call :TryPython python
+if defined PY goto PyOK
+call :TryPython py -3
+if defined PY goto PyOK
+call :TryPython python3
+if defined PY goto PyOK
+for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*" "%ProgramFiles%\Python3*" "C:\Python3*") do if not defined PY if exist "%%~D\python.exe" call :TryPython "%%~D\python.exe"
+if defined PY goto PyOK
+echo ============================================================================
+echo   [´íÎó] Î´¼ì²âµ½¿ÉÓÃµÄ Python 3 ÔËĞĞ»·¾³ ^(ĞèÒª Python 3.7+^)£¡
+echo ============================================================================
+echo   1. Çë·ÃÎÊ https://www.python.org/downloads/ ÏÂÔØ²¢°²×° Python 3£»
+echo   2. °²×°Ê±ÇëÎñ±Ø¹´Ñ¡µ×²¿µÄ "Add python.exe to PATH"£»
+echo   3. Èç¹ûÒÑ°²×°µ«ÈÔÌáÊ¾´Ë´íÎó£¬ÇëÖØÆôÖÕ¶Ë/µçÄÔ»òÈ·ÈÏ²»ÊÇÎ¢ÈíÉÌµê¿Õ¿Ç¡£
+echo ============================================================================
+echo.
+pause
+exit /b 1
+
+:TryPython
+set "CAND=%~1"
+set "CAND_ARG=%~2"
+if "%CAND%"=="" exit /b 1
+if "%CAND_ARG%"=="" goto TryPythonNoArg
+call "%CAND%" %CAND_ARG% -c "import sys, ctypes; raise SystemExit(0 if sys.version_info >= (3, 7) else 1)" >nul 2>&1
+if errorlevel 1 exit /b 1
+set "PY=call "%CAND%" %CAND_ARG%"
+for /f "usebackq delims=" %%V in (`"%CAND%" %CAND_ARG% -V 2^>^&1`) do set "PY_VER=%%V"
+exit /b 0
+:TryPythonNoArg
+call "%CAND%" -c "import sys, ctypes; raise SystemExit(0 if sys.version_info >= (3, 7) else 1)" >nul 2>&1
+if errorlevel 1 exit /b 1
+set "PY=call "%CAND%""
+for /f "usebackq delims=" %%V in (`"%CAND%" -V 2^>^&1`) do set "PY_VER=%%V"
+exit /b 0
+
+:PyOK
+if not defined PY_VER set "PY_VER=Python 3"
 
 :Menu
 cls
 echo ============================================================================
-echo   å¤©å·¥ TECHART TZM-02 ^(å¾•å¡ M è½¬å°¼åº· Z^) å¼€æºå›ºä»¶ v2.1.2 ä¸€é”®åˆ·æœºä¸é…ç½®å·¥å…·
+echo   Ìì¹¤ TECHART TZM-02 ^(áâ¿¨ M ×ªÄá¿µ Z^) ¿ªÔ´¹Ì¼ş v2.1.3 Ò»¼üË¢»úÓëÅäÖÃ¹¤¾ß
 echo ============================================================================
-echo   [å®‰å…¨æç¤º] 1. åˆ·æœºå‰è¯·åŠ¡å¿…å°†è½¬æ¥ç¯ä»ç›¸æœºæœºèº«ä¸é•œå¤´ä¸Šæ‹†ä¸‹ï¼Œä»…æ¥ USB åç›–ï¼
-echo              2. æ¯æ¬¡åˆ·å†™æ“ä½œå‰ï¼Œè¯·å…ˆæ‹”ä¸‹ USB çº¿é‡æ–°æ’ä¸Šä¸€æ¬¡ã€‚
+echo   ÔËĞĞ»·¾³: %PY_VER%
+echo   [°²È«ÌáÊ¾] 1. Ë¢»úÇ°ÇëÎñ±Ø½«×ª½Ó»·´ÓÏà»ú»úÉíÓë¾µÍ·ÉÏ²ğÏÂ£¬½ö½Ó USB ºó¸Ç£¡
+echo              2. Ã¿´ÎË¢Ğ´²Ù×÷Ç°£¬ÇëÏÈ°ÎÏÂ USB ÏßÖØĞÂ²åÉÏÒ»´Î¡£
 echo ----------------------------------------------------------------------------
-echo   [1] æ£€æŸ¥ TZM-02 USB è¿æ¥çŠ¶æ€ä¸å½“å‰ç‰ˆæœ¬å·
-echo   [2] å¤‡ä»½è½¬æ¥ç¯å†…çš„åŸå‚å›ºä»¶ ^(é¦–æ¬¡åˆ·æœºå‰å¿…åš -> backup\my_stock_app_0x5000.bin^)
-echo   [3] æŸ¥çœ‹å½“å‰å›ºä»¶å†…çš„ 8 ç»„æ‰‹åŠ¨é•œå¤´é¢„è®¾æ§½ä½
-echo   [4] ä¿®æ”¹æŒ‡å®šæ§½ä½çš„é•œå¤´åç§°ã€ç„¦è·ä¸æœ€å¤§å…‰åœˆ ^(å…ç¼–è¯‘ç›´æ¥æ”¹å›ºä»¶^)
-echo   [5] ä¸€é”®åˆ·å…¥ v2.1.2 å¼€æºæ­£å¼ç‰ˆå›ºä»¶ ^(firmware\tzm02_release.bin^)
-echo   [6] ä¸€é”®æ¢å¤å·²å¤‡ä»½çš„åŸå‚å›ºä»¶ ^(backup\my_stock_app_0x5000.bin^)
-echo   [0] é€€å‡º
+echo   [1] ¼ì²é TZM-02 USB Á¬½Ó×´Ì¬Óëµ±Ç°°æ±¾ºÅ
+echo   [2] ±¸·İ×ª½Ó»·ÄÚµÄÔ­³§¹Ì¼ş ^(Ê×´ÎË¢»úÇ°±Ø×ö -^> backup\my_stock_app_0x5000.bin^)
+echo   [3] ²é¿´µ±Ç°¹Ì¼şÄÚµÄ 8 ×éÊÖ¶¯¾µÍ·Ô¤Éè²ÛÎ»
+echo   [4] ĞŞ¸ÄÖ¸¶¨²ÛÎ»µÄ¾µÍ·Ãû³Æ¡¢½¹¾àÓë×î´ó¹âÈ¦ ^(Ãâ±àÒëÖ±½Ó¸Ä¹Ì¼ş^)
+echo   [5] Ò»¼üË¢Èë v2.1.3 ¿ªÔ´ÕıÊ½°æ¹Ì¼ş ^(firmware\tzm02_release.bin^)
+echo   [6] Ò»¼ü»Ö¸´ÒÑ±¸·İµÄÔ­³§¹Ì¼ş ^(backup\my_stock_app_0x5000.bin^)
+echo   [0] ÍË³ö
 echo ============================================================================
 set "choice="
-set /p "choice=è¯·è¾“å…¥é€‰é¡¹æ•°å­— [0-6] å¹¶å›è½¦: "
+set /p "choice=ÇëÊäÈëÑ¡ÏîÊı×Ö [0-6] ²¢»Ø³µ: "
 
 if "%choice%"=="1" goto DoCheck
 if "%choice%"=="2" goto DoBackup
@@ -41,67 +100,93 @@ goto Menu
 
 :DoCheck
 echo.
-python tools\tzmflash.py --check
+%PY% tools\tzmflash.py --check
+if errorlevel 1 echo [ÌáÊ¾] Î´Á¬½Ó»òÊ¶±ğÊ§°Ü£¬Çë¼ì²é USB Ïß²¢ÖØĞÂ°Î²åÒ»´Î¡£
 echo.
 pause
 goto Menu
 
 :DoBackup
 echo.
-if not exist backup mkdir backup
-if exist backup\my_stock_app_0x5000.bin (
-    echo [æç¤º] å·²å­˜åœ¨å¤‡ä»½æ–‡ä»¶ backup\my_stock_app_0x5000.bin
-    set /p "ov=æ˜¯å¦è¦†ç›–ç°æœ‰å¤‡ä»½æ–‡ä»¶ï¼Ÿ[y/N]: "
-    if /i not "!ov!"=="y" goto Menu
-)
-echo æ­£åœ¨ä» TZM-02 å¯¼å‡º 0x5000 åº”ç”¨å±‚å›ºä»¶å¤‡ä»½...
-python tools\tzmflash.py --dump 0x5000:0x5014 -o backup\my_stock_app_0x5000.bin
+if not exist "backup" mkdir "backup"
+if not exist "backup\my_stock_app_0x5000.bin" goto DoBackupRun
+echo [ÌáÊ¾] ÒÑ´æÔÚ±¸·İÎÄ¼ş backup\my_stock_app_0x5000.bin
+set "ov="
+set /p "ov=ÊÇ·ñ¸²¸ÇÏÖÓĞ±¸·İÎÄ¼ş£¿[y/N]: "
+if /i not "!ov!"=="y" goto Menu
+:DoBackupRun
+echo ÕıÔÚ´Ó TZM-02 µ¼³ö 0x5000 Ó¦ÓÃ²ã¹Ì¼ş±¸·İ...
+%PY% tools\tzmflash.py --dump 0x5000:0x5014 -o backup\my_stock_app_0x5000.bin
+if errorlevel 1 goto DoBackupFail
 echo.
-echo [å®Œæˆ] è¯·å¦¥å–„ä¿ç®¡ backup\my_stock_app_0x5000.binï¼
+echo [Íê³É] ÇëÍ×ÉÆ±£¹Ü backup\my_stock_app_0x5000.bin£¡
+pause
+goto Menu
+:DoBackupFail
+echo.
+echo [Ê§°Ü] Ô­³§¹Ì¼şµ¼³öÊ§°Ü£¡ÇëÈ·ÈÏ×ª½Ó»·½öÁ¬½Ó USB ºó¸Ç²¢ÖØÊÔ¡£
 pause
 goto Menu
 
 :DoListLens
 echo.
-python tools\tzmcfg.py firmware\tzm02_release.bin
+%PY% tools\tzmcfg.py firmware\tzm02_release.bin
 echo.
 pause
 goto Menu
 
 :DoEditLens
 echo.
-python tools\tzmcfg.py firmware\tzm02_release.bin
+%PY% tools\tzmcfg.py firmware\tzm02_release.bin
+if errorlevel 1 goto DoEditFail
 echo ----------------------------------------------------------------------------
-set /p "slot=è¯·è¾“å…¥è¦ä¿®æ”¹çš„æ§½ä½ç¼–å· [0-7ï¼Œé»˜è®¤ 0]: "
+echo [ËµÃ÷] »úÉí²¨ÂÖ·¶Î§¹Ì¶¨Îª f/1.0~f/8.0^(f/6.3¡¢f/7.1¡¢f/8.0 Îª¿ì½İ¼ü^)£¬´Ë´¦ fstop ±£´æÔÚ²ÛÎ»ÔªÊı¾İ¡£
+set "slot="
+set /p "slot=ÇëÊäÈëÒªĞŞ¸ÄµÄ²ÛÎ»±àºÅ [0-7£¬Ä¬ÈÏ 0]: "
 if "!slot!"=="" set "slot=0"
-set /p "focal=è¯·è¾“å…¥é•œå¤´ç„¦è· mm ^(ä¾‹å¦‚ 58 æˆ– 35 æˆ– 50^): "
-set /p "fstop=è¯·è¾“å…¥é•œå¤´æœ€å¤§å…‰åœˆ ^(ä¾‹å¦‚ 2.0 æˆ– 1.4 æˆ– 2.8^): "
-set /p "lname=è¯·è¾“å…¥ EXIF æ˜¾ç¤ºé•œå¤´åç§° ^(è‹±æ–‡/æ•°å­—ï¼Œä¾‹å¦‚ Helios-44 58mm f/2^): "
+set "focal="
+set /p "focal=ÇëÊäÈë¾µÍ·½¹¾à mm ^(ÀıÈç 58 »ò 35 »ò 50£¬Áô¿ÕÌø¹ı^): "
+set "fstop="
+set /p "fstop=ÇëÊäÈë¾µÍ·×î´ó¹âÈ¦ ^(ÀıÈç 2.0 »ò 1.4 »ò 2.8£¬Áô¿ÕÌø¹ı^): "
+set "lname="
+set /p "lname=ÇëÊäÈë EXIF ÏÔÊ¾¾µÍ·Ãû³Æ ^(Ó¢ÎÄ/Êı×Ö£¬ÀıÈç Helios-44 58mm f/2£¬Áô¿ÕÌø¹ı^): "
+set "ARGS=--slot !slot!"
+if not "!focal!"=="" set "ARGS=!ARGS! --focal !focal!"
+if not "!fstop!"=="" set "ARGS=!ARGS! --fstop !fstop!"
+if not "!lname!"=="" set "ARGS=!ARGS! --name ^"!lname!^""
 echo.
-python tools\tzmcfg.py firmware\tzm02_release.bin --slot !slot! --focal !focal! --fstop !fstop! --name "!lname!"
+%PY% tools\tzmcfg.py firmware\tzm02_release.bin !ARGS!
+if errorlevel 1 goto DoEditFail
 echo.
-echo [æç¤º] é•œå¤´é¢„è®¾å·²å†™å…¥ firmware\tzm02_release.binï¼Œè¯·è¿”å›èœå•é€‰æ‹© [5] åˆ·å…¥è½¬æ¥ç¯ã€‚
+echo [ÌáÊ¾] ¾µÍ·Ô¤ÉèÒÑĞ´Èë firmware\tzm02_release.bin£¬Çë·µ»Ø²Ëµ¥Ñ¡Ôñ [5] Ë¢Èë×ª½Ó»·¡£
+pause
+goto Menu
+:DoEditFail
+echo.
+echo [Ê§°Ü] ĞŞ¸ÄÎ´±£´æ£¬Çë¼ì²éÊäÈë²ÎÊı¸ñÊ½£¨Èç½¹¾à/¹âÈ¦Ó¦ÎªÊı×Ö£¬Ãû³Æ½¨Òé²»³¬¹ı 63 ×Ö½Ú£©¡£
 pause
 goto Menu
 
 :DoFlashRelease
 echo.
-echo [å‡†å¤‡åˆ·å…¥] firmware\tzm02_release.bin ^(v2.1.2 é›¶é—ªå­˜æŸè€—æ­£å¼ç‰ˆ^)
-echo è¯·ç¡®è®¤åˆšæ‹”æ’è¿‡ä¸€æ¬¡ USB çº¿ ^(å³æ˜¾ç¤ºçš„ç‰ˆæœ¬å·ä¸æ˜¯ 0.0.0^)ã€‚
-python tools\tzmflash.py firmware\tzm02_release.bin --declare-version 2.1.2
+echo [×¼±¸Ë¢Èë] firmware\tzm02_release.bin ^(v2.1.3 ÁãÉÁ´æËğºÄÕıÊ½°æ£¬º¬ v2.1.2 È«²¿¾²Ä¬¶Ô½¹ÓÅ»¯^)
+echo ÇëÈ·ÈÏ¸Õ°Î²å¹ıÒ»´Î USB Ïß ^(¼´ÏÔÊ¾µÄ°æ±¾ºÅ²»ÊÇ 0.0.0^)¡£
+%PY% tools\tzmflash.py firmware\tzm02_release.bin --declare-version 2.1.3
+if errorlevel 1 echo [Ê§°Ü] Ë¢Ğ´Î´Íê³É£¬Èô°æ±¾ºÅÏÔÊ¾ 0.0.0 ÇëÖØĞÂ°Î²å USB ÏßºóÖØÊÔ¡£
 echo.
 pause
 goto Menu
 
 :DoRestoreStock
 echo.
-if not exist backup\my_stock_app_0x5000.bin (
-    echo [é”™è¯¯] æœªæ‰¾åˆ° backup\my_stock_app_0x5000.bin å¤‡ä»½æ–‡ä»¶ï¼
-    pause
-    goto Menu
-)
-echo [å‡†å¤‡æ¢å¤] backup\my_stock_app_0x5000.bin ^(å›é€€è‡³åŸå‚ v1.3.0^)
-python tools\tzmflash.py backup\my_stock_app_0x5000.bin --declare-version 1.3.0
+if not exist "backup\my_stock_app_0x5000.bin" goto DoRestoreMissing
+echo [×¼±¸»Ö¸´] backup\my_stock_app_0x5000.bin ^(»ØÍËÖÁÔ­³§ v1.3.0^)
+%PY% tools\tzmflash.py backup\my_stock_app_0x5000.bin --declare-version 1.3.0
+if errorlevel 1 echo [Ê§°Ü] »Ö¸´Î´Íê³É£¬Èô°æ±¾ºÅÏÔÊ¾ 0.0.0 ÇëÖØĞÂ°Î²å USB ÏßºóÖØÊÔ¡£
 echo.
+pause
+goto Menu
+:DoRestoreMissing
+echo [´íÎó] Î´ÕÒµ½ backup\my_stock_app_0x5000.bin ±¸·İÎÄ¼ş£¡
 pause
 goto Menu

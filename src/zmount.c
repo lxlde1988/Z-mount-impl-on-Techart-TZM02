@@ -131,23 +131,30 @@ static void handle_cmd_04(const uint8_t *rx)
 		sum = (uint8_t)(z_pkt_2c_exif[0x1Eu] + (av >> 1));
 		z_pkt_04_sub2[5] = (sum > 0x3Cu) ? 0x1Eu : 0x13u;
 
-		/* Reserved aperture dial shortcuts (edge-triggered to spare Flash). */
+		/* Reserved aperture dial shortcuts (edge-triggered to spare Flash).
+		 * Nikon Z body sends av in 1/24 EV steps down from CMD 0x2C [0x1E].
+		 * With fixed f/1.0..f/8.0 range ([0x1E]=0x00, [0x18]=0x48):
+		 *   <= 0x78 : f/1.0 ~ f/5.6 (normal shooting / EXIF)
+		 *      0x80 : f/6.3 (toggle MF infinity park)
+		 *      0x88 : f/7.1 / f/7.0 (manual infinity re-homing)
+		 * 0x8E..0x90: f/8.0 (cycle active lens preset slot)
+		 */
 		if (av <= 0x78u) {
 			g_ctrl_ap_latched = 0u;
 		} else if (!g_ctrl_ap_latched) {
 			if (av == 0x80u) {
-				/* f/9: toggle MF return-to-infinity preference. */
+				/* f/6.3: toggle MF return-to-infinity preference. */
 				flags = CFG_FLAGS_DEFAULT;
 				(void)cfg_read(CFG_TYPE_FLAGS, &flags);
 				flags ^= CFG_FLAG_MF_PARK;
 				cfg_write(CFG_TYPE_FLAGS, flags);
 				g_ctrl_ap_latched = 1u;
 			} else if (av == 0x88u) {
-				/* f/10: request manual infinity re-homing. */
+				/* f/7.1 (f/7.0): request manual infinity re-homing. */
 				g_home_req = 1u;
 				g_ctrl_ap_latched = 1u;
 			} else if (av >= 0x8Eu && av <= 0x90u) {
-				/* f/11: cycle active lens preset slot. */
+				/* f/8.0: cycle active lens preset slot. */
 				lens_cfg_cycle_next();
 				g_ctrl_ap_latched = 1u;
 			}

@@ -121,45 +121,48 @@ static void test_helios44_and_exif(void)
 
 static void test_aperture_ibis_fix_and_shortcuts(void)
 {
-	uint8_t cmd_04_f28[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x28 };
-	uint8_t cmd_04_f56[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x3C };
-	uint8_t cmd_04_f9[8]  = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x80 };
-	uint8_t cmd_04_f10[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x88 };
-	uint8_t cmd_04_f11[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x8E };
+	uint8_t cmd_04_f20[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x30 };
+	uint8_t cmd_04_f28[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x48 };
+	uint8_t cmd_04_f56[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x78 };
+	uint8_t cmd_04_f63[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x80 };
+	uint8_t cmd_04_f71[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x88 };
+	uint8_t cmd_04_f80[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x8E };
+	uint8_t cmd_04_f80b[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x90 };
 	uint32_t flags = CFG_FLAGS_DEFAULT;
 
 	host_reset_all();
 	lens_cfg_boot();
 	zmount_init();
 
-	/* Normal stopping down (f/2.8, f/5.6) MUST NOT change focal length (580). */
+	/* Normal stopping down (f/2.0, f/2.8, f/5.6) MUST NOT change focal length (580). */
+	send_and_pump(cmd_04_f20, sizeof(cmd_04_f20));
 	send_and_pump(cmd_04_f28, sizeof(cmd_04_f28));
 	send_and_pump(cmd_04_f56, sizeof(cmd_04_f56));
 	if (z_pkt_2c_exif[0x15] != 85u || lens_cfg_current() != 0u) {
 		fail("IBIS bug regressed: stopping down altered fidx=%u", z_pkt_2c_exif[0x15]);
 	}
 
-	/* f/11 cycles +1 lens only once while held, then returns to normal, cycles again. */
-	send_and_pump(cmd_04_f11, sizeof(cmd_04_f11));
-	send_and_pump(cmd_04_f11, sizeof(cmd_04_f11));
+	/* f/8.0 (0x8E..0x90) cycles +1 lens only once while held, then returns to normal, cycles again. */
+	send_and_pump(cmd_04_f80, sizeof(cmd_04_f80));
+	send_and_pump(cmd_04_f80b, sizeof(cmd_04_f80b));
 	if (lens_cfg_current() != 1u || lens_cfg_current_focal_mm10() != 500u) {
-		fail("f/11 cycle failed: idx=%u focal=%u",
+		fail("f/8.0 cycle failed: idx=%u focal=%u",
 		     lens_cfg_current(), lens_cfg_current_focal_mm10());
 	}
 
-	/* Re-arm via normal aperture, then f/9 toggles MF park flag off. */
-	send_and_pump(cmd_04_f28, sizeof(cmd_04_f28));
-	send_and_pump(cmd_04_f9, sizeof(cmd_04_f9));
+	/* Re-arm via normal aperture (f/5.6), then f/6.3 toggles MF park flag off. */
+	send_and_pump(cmd_04_f56, sizeof(cmd_04_f56));
+	send_and_pump(cmd_04_f63, sizeof(cmd_04_f63));
 	(void)cfg_read(CFG_TYPE_FLAGS, &flags);
 	if (flags & CFG_FLAG_MF_PARK) {
-		fail("f/9 failed to toggle MF_PARK off");
+		fail("f/6.3 failed to toggle MF_PARK off");
 	}
 
-	/* Re-arm via f/2.8, then f/10 requests manual homing. */
+	/* Re-arm via f/2.8, then f/7.1 requests manual homing. */
 	send_and_pump(cmd_04_f28, sizeof(cmd_04_f28));
-	send_and_pump(cmd_04_f10, sizeof(cmd_04_f10));
+	send_and_pump(cmd_04_f71, sizeof(cmd_04_f71));
 	if (!zmount_take_home_req()) {
-		fail("f/10 failed to set manual home request");
+		fail("f/7.1 failed to set manual home request");
 	}
 	if (zmount_take_home_req()) {
 		fail("manual home request did not self-clear");

@@ -57,6 +57,8 @@ void lens_cfg_apply(uint8_t idx)
 
 	fidx    = z_focal_to_index(focal_mm10);
 	pupil   = z_focal_to_pupil_byte(focal_mm10, &band);
+	/* Keep stock TZM-02 f/1.0..f/8.0 dial range ([0x1E]=0x00, [0x18]=0x48)
+	 * so f/6.3, f/7.1, and f/8.0 shortcuts align across all lens presets. */
 	ap_code = z_aperture_to_code(fstop_bcd);
 	(void)ap_code;
 
