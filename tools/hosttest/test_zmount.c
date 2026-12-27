@@ -53,6 +53,12 @@ static void send_and_pump(const uint8_t *cmd, uint16_t len)
 	zmount_poll(host_track_pos);
 }
 
+static void advance_ms(uint32_t ms)
+{
+	host_us += ms * 1000u;
+	zmount_poll(host_track_pos);
+}
+
 static void test_fixed_checksums(void)
 {
 	assert_chk("00_ff", z_pkt_00_ff, sizeof(z_pkt_00_ff));
@@ -121,6 +127,18 @@ static void test_helios44_and_exif(void)
 
 static void test_aperture_ibis_fix_and_shortcuts(void)
 {
+	uint8_t cmd_7e_af[8]  = { 0x00, 0x00, 0x01, 0x7E, 0x02, 0x00, 0x00, 0x00 };
+	uint8_t cmd_08_hi[8]  = { 0x00, 0x06, 0x08, 0x00, 0x00, 0xD0, 0x07, 0x00 };
+	uint8_t cmd_04_f10[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x00 };
+	uint8_t cmd_04_f10b[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x02 };
+	uint8_t cmd_04_f11[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x08 };
+	uint8_t cmd_04_s3_f10[8] = { 0x00, 0x00, 0x04, 0x00, 0x03, 0x40, 0x06, 0x00 };
+	uint8_t cmd_04_s3_f11[8] = { 0x00, 0x00, 0x04, 0x00, 0x03, 0x40, 0x06, 0x08 };
+	uint8_t cmd_04_s3_f20[8] = { 0x00, 0x00, 0x04, 0x00, 0x03, 0x40, 0x06, 0x30 };
+	uint8_t cmd_04_s3_f63[8] = { 0x00, 0x00, 0x04, 0x00, 0x03, 0x40, 0x06, 0x80 };
+	uint8_t cmd_04_s3_f71[8] = { 0x00, 0x00, 0x04, 0x00, 0x03, 0x40, 0x06, 0x88 };
+	uint8_t cmd_04_s3_f80[8] = { 0x00, 0x00, 0x04, 0x00, 0x03, 0x40, 0x06, 0x90 };
+	uint8_t cmd_7901[8]      = { 0x00, 0x00, 0x01, 0x79, 0x00, 0x00, 0x00, 0x00 };
 	uint8_t cmd_04_f20[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x30 };
 	uint8_t cmd_04_f28[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x48 };
 	uint8_t cmd_04_f56[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x78 };
@@ -128,11 +146,91 @@ static void test_aperture_ibis_fix_and_shortcuts(void)
 	uint8_t cmd_04_f71[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x88 };
 	uint8_t cmd_04_f80[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x8E };
 	uint8_t cmd_04_f80b[8] = { 0x00, 0x00, 0x04, 0x00, 0x02, 0x00, 0x00, 0x90 };
+	int32_t target = 0;
 	uint32_t flags = CFG_FLAGS_DEFAULT;
 
 	host_reset_all();
 	lens_cfg_boot();
 	zmount_init();
+
+	if (zmount_is_macro()) {
+		fail("macro active unexpectedly on boot");
+	}
+
+	/* f/1.0 (0x00..0x02) activates manual macro, clears pending AF target,
+	 * suppresses AF focus commands even while body is in AF, and restores on >= f/1.1. */
+	send_and_pump(cmd_7e_af, sizeof(cmd_7e_af));
+	send_and_pump(cmd_08_hi, sizeof(cmd_08_hi));
+	send_and_pump(cmd_04_f10, sizeof(cmd_04_f10));
+	if (!zmount_is_macro() || zmount_take_target(&target)) {
+		fail("f/1.0 did not enter macro and clear pending AF target");
+	}
+	send_and_pump(cmd_08_hi, sizeof(cmd_08_hi));
+	if (zmount_take_target(&target) || host_spi0_tx[host_spi0_n - 1][2] != z_pkt_08_move_lo[2]) {
+		fail("macro mode failed to suppress AF target or return move_lo");
+	}
+	send_and_pump(cmd_04_f10b, sizeof(cmd_04_f10b));
+	if (!zmount_is_macro()) {
+		fail("f/1.0 tolerance (0x02) failed to stay in macro");
+	}
+	send_and_pump(cmd_04_f11, sizeof(cmd_04_f11));
+	if (zmount_is_macro()) {
+		fail("f/1.1 did not exit macro mode");
+	}
+
+	/* Live View aperture dial turns on Nikon Zf arrive via CMD 0x04 sub=0x03. */
+	send_and_pump(cmd_04_s3_f10, sizeof(cmd_04_s3_f10));
+	if (!zmount_is_macro() || host_spi0_tx[host_spi0_n - 1][5] != 0x86u) {
+		fail("sub=0x03 f/1.0 did not enter macro or keep 0x86 reply");
+	}
+	send_and_pump(cmd_04_s3_f11, sizeof(cmd_04_s3_f11));
+	if (zmount_is_macro()) {
+		fail("sub=0x03 f/1.1 did not exit macro mode");
+	}
+	send_and_pump(cmd_08_hi, sizeof(cmd_08_hi));
+	if (!zmount_take_target(&target) || host_spi0_tx[host_spi0_n - 1][2] != z_pkt_08_move_hi[2]) {
+		fail("AF move_hi or target did not resume after leaving f/1.0 via sub=0x03");
+	}
+	/* Live View scroll-through test via sub=0x03: scrolling f/5.6 -> f/6.3 (120ms)
+	 * -> f/7.1 (120ms) -> f/8.0 (hold 500ms) MUST NOT accidentally fire f/6.3 or f/7.1,
+	 * and scrolling back f/8.0 -> f/7.1 (600ms) -> f/6.3 (600ms) stays latched until <= f/5.6. */
+	cfg_write(CFG_TYPE_FLAGS, CFG_FLAG_MF_PARK);
+	send_and_pump(cmd_04_s3_f20, sizeof(cmd_04_s3_f20));
+	send_and_pump(cmd_04_s3_f63, sizeof(cmd_04_s3_f63));
+	advance_ms(120u);
+	send_and_pump(cmd_04_s3_f71, sizeof(cmd_04_s3_f71));
+	advance_ms(120u);
+	send_and_pump(cmd_04_s3_f80, sizeof(cmd_04_s3_f80));
+	advance_ms(400u);
+	if (lens_cfg_current() != 0u) {
+		fail("f/8.0 fired before 500 ms dwell elapsed");
+	}
+	advance_ms(150u);
+	(void)cfg_read(CFG_TYPE_FLAGS, &flags);
+	if (lens_cfg_current() != 1u || !(flags & CFG_FLAG_MF_PARK) || zmount_take_home_req()) {
+		fail("scroll-through f/6.3->f/7.1->f/8.0 misbehaved: idx=%u flags=0x%02X",
+		     lens_cfg_current(), (unsigned)flags);
+	}
+	/* Scroll back through f/7.1 and f/6.3 slowly: latch MUST suppress both. */
+	send_and_pump(cmd_04_s3_f71, sizeof(cmd_04_s3_f71));
+	advance_ms(600u);
+	send_and_pump(cmd_04_s3_f63, sizeof(cmd_04_s3_f63));
+	advance_ms(600u);
+	(void)cfg_read(CFG_TYPE_FLAGS, &flags);
+	if (!(flags & CFG_FLAG_MF_PARK) || zmount_take_home_req()) {
+		fail("latch failed to block reverse scroll through f/7.1 and f/6.3");
+	}
+	/* Re-arm via f/2.0, then hold sub=0x03 f/6.3 for 500ms -> toggles MF_PARK off. */
+	send_and_pump(cmd_04_s3_f20, sizeof(cmd_04_s3_f20));
+	send_and_pump(cmd_04_s3_f63, sizeof(cmd_04_s3_f63));
+	advance_ms(550u);
+	(void)cfg_read(CFG_TYPE_FLAGS, &flags);
+	if (flags & CFG_FLAG_MF_PARK) {
+		fail("sub=0x03 f/6.3 hold did not toggle MF_PARK off");
+	}
+	/* Reset back to Slot 0 and re-arm latch for subsequent checks. */
+	lens_cfg_select(0u);
+	send_and_pump(cmd_04_f56, sizeof(cmd_04_f56));
 
 	/* Normal stopping down (f/2.0, f/2.8, f/5.6) MUST NOT change focal length (580). */
 	send_and_pump(cmd_04_f20, sizeof(cmd_04_f20));
@@ -142,30 +240,55 @@ static void test_aperture_ibis_fix_and_shortcuts(void)
 		fail("IBIS bug regressed: stopping down altered fidx=%u", z_pkt_2c_exif[0x15]);
 	}
 
-	/* f/8.0 (0x8E..0x90) cycles +1 lens only once while held, then returns to normal, cycles again. */
+	/* f/8.0 (0x8E..0x90) cycles +1 lens only once while held, without entering macro. */
 	send_and_pump(cmd_04_f80, sizeof(cmd_04_f80));
+	advance_ms(550u);
 	send_and_pump(cmd_04_f80b, sizeof(cmd_04_f80b));
-	if (lens_cfg_current() != 1u || lens_cfg_current_focal_mm10() != 500u) {
-		fail("f/8.0 cycle failed: idx=%u focal=%u",
-		     lens_cfg_current(), lens_cfg_current_focal_mm10());
+	advance_ms(550u);
+	if (lens_cfg_current() != 1u || lens_cfg_current_focal_mm10() != 500u || zmount_is_macro()) {
+		fail("f/8.0 cycle failed: idx=%u focal=%u macro=%u",
+		     lens_cfg_current(), lens_cfg_current_focal_mm10(), zmount_is_macro());
 	}
 
-	/* Re-arm via normal aperture (f/5.6), then f/6.3 toggles MF park flag off. */
+	/* Re-arm via normal aperture (f/5.6), then f/6.3 toggles MF park flag preserving ALT_BANK. */
+	cfg_write(CFG_TYPE_FLAGS, CFG_FLAG_MF_PARK | CFG_FLAG_ALT_BANK);
 	send_and_pump(cmd_04_f56, sizeof(cmd_04_f56));
 	send_and_pump(cmd_04_f63, sizeof(cmd_04_f63));
+	advance_ms(550u);
+	send_and_pump(cmd_04_f63, sizeof(cmd_04_f63));
+	advance_ms(550u);
 	(void)cfg_read(CFG_TYPE_FLAGS, &flags);
-	if (flags & CFG_FLAG_MF_PARK) {
-		fail("f/6.3 failed to toggle MF_PARK off");
+	if ((flags & (CFG_FLAG_MF_PARK | CFG_FLAG_ALT_BANK)) != CFG_FLAG_ALT_BANK) {
+		fail("f/6.3 toggle off failed: flags=0x%02X", (unsigned)flags);
+	}
+	send_and_pump(cmd_04_f56, sizeof(cmd_04_f56));
+	send_and_pump(cmd_04_f63, sizeof(cmd_04_f63));
+	advance_ms(550u);
+	(void)cfg_read(CFG_TYPE_FLAGS, &flags);
+	if ((flags & (CFG_FLAG_MF_PARK | CFG_FLAG_ALT_BANK))
+	    != (CFG_FLAG_MF_PARK | CFG_FLAG_ALT_BANK)) {
+		fail("f/6.3 toggle on failed: flags=0x%02X", (unsigned)flags);
 	}
 
-	/* Re-arm via f/2.8, then f/7.1 requests manual homing. */
+	/* Re-arm via f/2.8, then f/7.1 requests manual homing after dwell. */
 	send_and_pump(cmd_04_f28, sizeof(cmd_04_f28));
 	send_and_pump(cmd_04_f71, sizeof(cmd_04_f71));
+	advance_ms(550u);
 	if (!zmount_take_home_req()) {
 		fail("f/7.1 failed to set manual home request");
 	}
 	if (zmount_take_home_req()) {
 		fail("manual home request did not self-clear");
+	}
+
+	/* Shutdown during pending shortcut dwell MUST NOT write Flash. */
+	send_and_pump(cmd_04_f28, sizeof(cmd_04_f28));
+	send_and_pump(cmd_04_f80, sizeof(cmd_04_f80));
+	advance_ms(200u);
+	send_and_pump(cmd_7901, sizeof(cmd_7901));
+	advance_ms(600u);
+	if (lens_cfg_current() != 1u) {
+		fail("shortcut fired during shutdown (idx=%u)", lens_cfg_current());
 	}
 }
 

@@ -72,7 +72,7 @@ if not defined PY_VER set "PY_VER=Python 3"
 :Menu
 cls
 echo ============================================================================
-echo   天工 TECHART TZM-02 ^(徕卡 M 转尼康 Z^) 开源固件 v2.1.3 一键刷机与配置工具
+echo   天工 TECHART TZM-02 ^(徕卡 M 转尼康 Z^) 开源固件 v2.1.4 一键刷机与配置工具
 echo ============================================================================
 echo   运行环境: %PY_VER%
 echo   [安全提示] 1. 刷机前请务必将转接环从相机机身与镜头上拆下，仅接 USB 后盖！
@@ -82,7 +82,7 @@ echo   [1] 检查 TZM-02 USB 连接状态与当前版本号
 echo   [2] 备份转接环内的原厂固件 ^(首次刷机前必做 -^> backup\my_stock_app_0x5000.bin^)
 echo   [3] 查看当前固件内的 8 组手动镜头预设槽位
 echo   [4] 修改指定槽位的镜头名称、焦距与最大光圈 ^(免编译直接改固件^)
-echo   [5] 一键刷入 v2.1.3 开源正式版固件 ^(firmware\tzm02_release.bin^)
+echo   [5] 一键刷入 v2.1.4 开源正式版固件 ^(firmware\tzm02_release.bin^)
 echo   [6] 一键恢复已备份的原厂固件 ^(backup\my_stock_app_0x5000.bin^)
 echo   [0] 退出
 echo ============================================================================
@@ -140,7 +140,7 @@ echo.
 %PY% tools\tzmcfg.py firmware\tzm02_release.bin
 if errorlevel 1 goto DoEditFail
 echo ----------------------------------------------------------------------------
-echo [说明] 机身波轮范围固定为 f/1.0~f/8.0^(f/6.3、f/7.1、f/8.0 为快捷键^)，此处 fstop 保存在槽位元数据。
+echo [说明] 机身波轮范围固定为 f/1.0~f/8.0^(f/1.0 为手动微距，f/6.3/7.1/8.0 为快捷键^)，此处 fstop 保存在槽位元数据。
 set "slot="
 set /p "slot=请输入要修改的槽位编号 [0-7，默认 0]: "
 if "!slot!"=="" set "slot=0"
@@ -169,9 +169,9 @@ goto Menu
 
 :DoFlashRelease
 echo.
-echo [准备刷入] firmware\tzm02_release.bin ^(v2.1.3 零闪存损耗正式版，含 v2.1.2 全部静默对焦优化^)
+echo [准备刷入] firmware\tzm02_release.bin ^(v2.1.4 零闪存损耗正式版，含 f/1.0 手动微距档与静默对焦优化^)
 echo 请确认刚拔插过一次 USB 线 ^(即显示的版本号不是 0.0.0^)。
-%PY% tools\tzmflash.py firmware\tzm02_release.bin --declare-version 2.1.3
+%PY% tools\tzmflash.py firmware\tzm02_release.bin --declare-version 2.1.4
 if errorlevel 1 echo [失败] 刷写未完成，若版本号显示 0.0.0 请重新拔插 USB 线后重试。
 echo.
 pause

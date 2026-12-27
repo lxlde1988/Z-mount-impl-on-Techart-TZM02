@@ -16,9 +16,10 @@
 #include "zmount.h"
 #include "zmount_packets.h"
 
-#define Z_RX_BUF_LEN   264u
-#define Z_TELEM_US     1000u
+#define Z_RX_BUF_LEN    264u
+#define Z_TELEM_US      1000u
 #define Z_CHAL_DELAY_US 2000u
+#define Z_CTRL_DWELL_US 500000u
 
 static uint8_t  g_rx_buf[Z_RX_BUF_LEN] __attribute__((aligned(4)));
 static uint8_t  g_zero_4[4];
@@ -42,9 +43,12 @@ static int32_t  g_target_raw;
 static uint16_t g_target_z;
 static uint8_t  g_target_dirty;
 static uint8_t  g_home_req;
+static uint8_t  g_macro_active;
 
 static uint8_t  g_last_av;
 static uint8_t  g_ctrl_ap_latched;
+static uint8_t  g_ctrl_pend_av;
+static uint32_t g_ctrl_pend_us;
 
 static uint32_t g_rx_count;
 static uint32_t g_move_count;
@@ -57,8 +61,13 @@ static const uint8_t *g_dbg_tx;
 static uint16_t       g_dbg_len;
 
 #ifndef TZM_NO_LOG
-#define Z_DBG_MAX_EV 27u
+#define Z_DBG_MAX_EV  27u
+#define Z_DBG_TALLY_N 48u
 static struct zmount_trace_ev g_dbg_ev[Z_DBG_MAX_EV];
+static uint16_t g_dbg_tally[Z_DBG_TALLY_N];
+static uint8_t  g_dbg_tally_w;
+static uint8_t  g_dbg_tally_r;
+static uint16_t g_dbg_04_prev;
 static uint8_t  g_dbg_ev_n;
 static uint8_t  g_dbg_ev_flushed;
 static uint8_t  g_dbg_page_off;
@@ -92,7 +101,7 @@ static void latch_focus_from_rx(const uint8_t *rx)
 	int16_t raw16;
 	int32_t tgt;
 
-	if (g_state != Z_STATE_AF) {
+	if (g_state != Z_STATE_AF || g_macro_active) {
 		return;
 	}
 	raw16 = (int16_t)((uint16_t)rx[5] | ((uint16_t)rx[6] << 8));
@@ -104,12 +113,72 @@ static void latch_focus_from_rx(const uint8_t *rx)
 	g_move_count++;
 }
 
+static void handle_aperture_av(uint8_t av)
+{
+	uint8_t macro = (av <= 0x02u) ? 1u : 0u;
+
+	/* Reserved aperture dial shortcuts (dwell + edge-triggered to spare Flash).
+	 * Nikon Z body sends av in 1/24 EV steps down from CMD 0x2C [0x1E],
+	 * via sub=0x03 on live dial turns and sub=0x02 at boot/exposure.
+	 * With fixed f/1.0..f/8.0 range ([0x1E]=0x00, [0x18]=0x48):
+	 *   <= 0x02 : f/1.0 (dedicated manual +4.5 mm macro mode, RAM state)
+	 * 0x03..0x78: f/1.1 ~ f/5.6 (normal shooting / EXIF, re-arms shortcuts)
+	 *      0x80 : f/6.3 (hold 0.5 s: toggle MF infinity park)
+	 *      0x88 : f/7.1 / f/7.0 (hold 0.5 s: manual infinity re-homing)
+	 * 0x8E..0x90: f/8.0 (hold 0.5 s: cycle active lens preset slot)
+	 */
+	if (macro && !g_macro_active) {
+		g_target_dirty = 0u;
+	}
+	g_macro_active = macro;
+
+	if (av <= 0x78u) {
+		g_ctrl_ap_latched = 0u;
+		g_ctrl_pend_av    = 0u;
+	} else if (!g_ctrl_ap_latched) {
+		if (av != g_ctrl_pend_av) {
+			g_ctrl_pend_av = av;
+			g_ctrl_pend_us = micros();
+		}
+	}
+}
+
+static void service_aperture_shortcuts(uint32_t now)
+{
+	uint8_t  av;
+	uint32_t flags;
+
+	if (g_shutdown_req || g_ctrl_ap_latched || g_ctrl_pend_av == 0u
+	    || z_spi1_busy() || (uint32_t)(now - g_ctrl_pend_us) < Z_CTRL_DWELL_US) {
+		return;
+	}
+
+	av             = g_ctrl_pend_av;
+	g_ctrl_pend_av = 0u;
+
+	if (av == 0x80u) {
+		/* f/6.3: toggle MF return-to-infinity preference. */
+		flags = CFG_FLAGS_DEFAULT;
+		(void)cfg_read(CFG_TYPE_FLAGS, &flags);
+		flags ^= CFG_FLAG_MF_PARK;
+		cfg_write(CFG_TYPE_FLAGS, flags);
+		g_ctrl_ap_latched = 1u;
+	} else if (av == 0x88u) {
+		/* f/7.1 (f/7.0): request manual infinity re-homing. */
+		g_home_req        = 1u;
+		g_ctrl_ap_latched = 1u;
+	} else if (av >= 0x8Eu && av <= 0x90u) {
+		/* f/8.0: cycle active lens preset slot. */
+		lens_cfg_cycle_next();
+		g_ctrl_ap_latched = 1u;
+	}
+}
+
 static void handle_cmd_04(const uint8_t *rx)
 {
 	uint8_t sub = rx[4];
 	uint8_t av;
 	uint8_t sum;
-	uint32_t flags;
 
 	switch (sub) {
 	case 0x00u:
@@ -120,7 +189,8 @@ static void handle_cmd_04(const uint8_t *rx)
 		break;
 	case 0x03u:
 		av = rx[7];
-		g_last_av        = av;
+		g_last_av = av;
+		handle_aperture_av(av);
 		z_pkt_7601_4[5]  = av;
 		z_pkt_04_sub2[5] = 0x86u;
 		send_reply(z_pkt_04_sub2, sizeof(z_pkt_04_sub2));
@@ -130,36 +200,7 @@ static void handle_cmd_04(const uint8_t *rx)
 		g_last_av = av;
 		sum = (uint8_t)(z_pkt_2c_exif[0x1Eu] + (av >> 1));
 		z_pkt_04_sub2[5] = (sum > 0x3Cu) ? 0x1Eu : 0x13u;
-
-		/* Reserved aperture dial shortcuts (edge-triggered to spare Flash).
-		 * Nikon Z body sends av in 1/24 EV steps down from CMD 0x2C [0x1E].
-		 * With fixed f/1.0..f/8.0 range ([0x1E]=0x00, [0x18]=0x48):
-		 *   <= 0x78 : f/1.0 ~ f/5.6 (normal shooting / EXIF)
-		 *      0x80 : f/6.3 (toggle MF infinity park)
-		 *      0x88 : f/7.1 / f/7.0 (manual infinity re-homing)
-		 * 0x8E..0x90: f/8.0 (cycle active lens preset slot)
-		 */
-		if (av <= 0x78u) {
-			g_ctrl_ap_latched = 0u;
-		} else if (!g_ctrl_ap_latched) {
-			if (av == 0x80u) {
-				/* f/6.3: toggle MF return-to-infinity preference. */
-				flags = CFG_FLAGS_DEFAULT;
-				(void)cfg_read(CFG_TYPE_FLAGS, &flags);
-				flags ^= CFG_FLAG_MF_PARK;
-				cfg_write(CFG_TYPE_FLAGS, flags);
-				g_ctrl_ap_latched = 1u;
-			} else if (av == 0x88u) {
-				/* f/7.1 (f/7.0): request manual infinity re-homing. */
-				g_home_req = 1u;
-				g_ctrl_ap_latched = 1u;
-			} else if (av >= 0x8Eu && av <= 0x90u) {
-				/* f/8.0: cycle active lens preset slot. */
-				lens_cfg_cycle_next();
-				g_ctrl_ap_latched = 1u;
-			}
-		}
-
+		handle_aperture_av(av);
 		z_pkt_7601_4[5] = av;
 		send_reply(z_pkt_04_sub2, sizeof(z_pkt_04_sub2));
 		break;
@@ -309,7 +350,7 @@ static void dispatch_rx(const uint8_t *rx)
 		return;
 	case 0x08u:
 		if (rx[1] == 0x06u || rx[1] == 0x0Eu) {
-			send_reply(g_state == Z_STATE_AF ? z_pkt_08_move_hi : z_pkt_08_move_lo, 6u);
+			send_reply((g_state == Z_STATE_AF && !g_macro_active) ? z_pkt_08_move_hi : z_pkt_08_move_lo, 6u);
 			latch_focus_from_rx(rx);
 		} else if (rx[3] == 0x00u) {
 			send_reply(z_pkt_08_info, sizeof(z_pkt_08_info));
@@ -320,7 +361,7 @@ static void dispatch_rx(const uint8_t *rx)
 	case 0x09u:
 	case 0x19u:
 		if (rx[1] == 0x06u || rx[1] == 0x0Eu) {
-			send_reply(g_state == Z_STATE_AF ? z_pkt_08_move_hi : z_pkt_08_move_lo, 6u);
+			send_reply((g_state == Z_STATE_AF && !g_macro_active) ? z_pkt_08_move_hi : z_pkt_08_move_lo, 6u);
 			latch_focus_from_rx(rx);
 			return;
 		}
@@ -444,12 +485,38 @@ void zmount_process_rx(const uint8_t *rx)
 	dispatch_rx(rx);
 
 #ifndef TZM_NO_LOG
-	if (g_dbg_ev_n < Z_DBG_MAX_EV) {
-		uint8_t keep = (g_dbg_ev_n < 12u)
-		               || (rx0_le != g_dbg_last_rx0)
-		               || ((uint8_t)g_dbg_len != g_dbg_last_len)
-		               || (g_state != g_dbg_last_state);
-		if (keep) {
+	{
+		uint8_t ev_logged = 0u;
+		if (rx[2] == 0x04u && rx[4] != 0x00u && rx[4] != 0xFFu) {
+			uint16_t pair = (uint16_t)(((0x40u | (rx[4] & 0x0Fu)) << 8) | rx[7]);
+			if (pair != g_dbg_04_prev) {
+				g_dbg_04_prev = pair;
+				if (g_dbg_tally_w < Z_DBG_TALLY_N) {
+					g_dbg_tally[g_dbg_tally_w++] = pair;
+				}
+				if (g_dbg_ev_n < Z_DBG_MAX_EV) {
+					struct zmount_trace_ev *e = &g_dbg_ev[g_dbg_ev_n++];
+					uint32_t ms = millis();
+					e->ms     = (ms > 0xFFFFu) ? 0xFFFFu : (uint16_t)ms;
+					e->state  = g_state;
+					e->tx_len = (g_dbg_len > 255u) ? 255u : (uint8_t)g_dbg_len;
+					e->rx0    = rx0_le;
+					e->rx1    = rx1_le;
+					e->tx0    = (g_dbg_tx && g_dbg_len >= 4u)
+					            ? ((uint32_t)g_dbg_tx[0] | ((uint32_t)g_dbg_tx[1] << 8)
+					               | ((uint32_t)g_dbg_tx[2] << 16) | ((uint32_t)g_dbg_tx[3] << 24))
+					            : 0u;
+					ev_logged = 1u;
+				}
+			}
+		}
+		if (g_state != g_dbg_last_state) {
+			g_dbg_last_state = g_state;
+			if (g_dbg_tally_w < Z_DBG_TALLY_N) {
+				g_dbg_tally[g_dbg_tally_w++] = (uint16_t)((0x7Eu << 8) | g_state);
+			}
+		}
+		if (!ev_logged && g_dbg_ev_n < 9u) {
 			struct zmount_trace_ev *e = &g_dbg_ev[g_dbg_ev_n++];
 			uint32_t ms = millis();
 			e->ms     = (ms > 0xFFFFu) ? 0xFFFFu : (uint16_t)ms;
@@ -457,15 +524,12 @@ void zmount_process_rx(const uint8_t *rx)
 			e->tx_len = (g_dbg_len > 255u) ? 255u : (uint8_t)g_dbg_len;
 			e->rx0    = rx0_le;
 			e->rx1    = rx1_le;
-			if (g_dbg_tx && g_dbg_len >= 4u) {
-				e->tx0 = (uint32_t)g_dbg_tx[0] | ((uint32_t)g_dbg_tx[1] << 8)
-				         | ((uint32_t)g_dbg_tx[2] << 16) | ((uint32_t)g_dbg_tx[3] << 24);
-			} else {
-				e->tx0 = 0u;
-			}
-			g_dbg_last_rx0   = rx0_le;
-			g_dbg_last_len   = e->tx_len;
-			g_dbg_last_state = g_state;
+			e->tx0    = (g_dbg_tx && g_dbg_len >= 4u)
+			            ? ((uint32_t)g_dbg_tx[0] | ((uint32_t)g_dbg_tx[1] << 8)
+			               | ((uint32_t)g_dbg_tx[2] << 16) | ((uint32_t)g_dbg_tx[3] << 24))
+			            : 0u;
+			g_dbg_last_rx0 = rx0_le;
+			g_dbg_last_len = e->tx_len;
 		}
 	}
 #endif
@@ -489,12 +553,18 @@ void zmount_init(void)
 	g_shutdown_done     = 0u;
 	g_target_dirty      = 0u;
 	g_home_req          = 0u;
+	g_macro_active      = 0u;
 	g_last_av           = 0x18u;
 	g_ctrl_ap_latched   = 0u;
+	g_ctrl_pend_av      = 0u;
+	g_ctrl_pend_us      = 0u;
 	g_rx_count          = 0u;
 	g_move_count        = 0u;
 	g_last_cmd          = 0u;
 #ifndef TZM_NO_LOG
+	g_dbg_tally_w       = 0u;
+	g_dbg_tally_r       = 0u;
+	g_dbg_04_prev       = 0xFFFFu;
 	g_dbg_ev_n          = 0u;
 	g_dbg_ev_flushed    = 0u;
 	g_dbg_page_off      = 0u;
@@ -540,6 +610,7 @@ void zmount_poll(int32_t raw_pos)
 	}
 
 	now = micros();
+	service_aperture_shortcuts(now);
 	if (g_telem_arm_pending && (uint32_t)(now - g_telem_arm_us) >= Z_CHAL_DELAY_US) {
 		g_telem_arm_pending = 0u;
 		g_telem_enabled     = 1u;
@@ -572,6 +643,11 @@ uint8_t zmount_is_af(void)
 uint8_t zmount_is_mf(void)
 {
 	return (uint8_t)(g_state == Z_STATE_MF);
+}
+
+uint8_t zmount_is_macro(void)
+{
+	return g_macro_active;
 }
 
 uint8_t zmount_shutdown_pending(void)
@@ -659,6 +735,10 @@ void zmount_get_hw_snap(struct zmount_hw_snap *out)
 
 void zmount_dbg_flush(uint32_t page_base, uint32_t max_pages, uint8_t allow_partial)
 {
+	while (g_dbg_tally_r < g_dbg_tally_w) {
+		uint16_t ev = g_dbg_tally[g_dbg_tally_r++];
+		diag_tally_mark((uint8_t)(ev >> 8), (uint8_t)(ev & 0xFFu));
+	}
 	while (g_dbg_page_off < max_pages && g_dbg_ev_flushed < g_dbg_ev_n) {
 		uint8_t rem = (uint8_t)(g_dbg_ev_n - g_dbg_ev_flushed);
 		if (rem < 3u && !allow_partial) {

@@ -23,7 +23,7 @@
 #define DIAG_MARK_ERR    0x0Eu
 
 #ifndef DIAG_BUILD_ID
-#define DIAG_BUILD_ID    0x00000001u
+#define DIAG_BUILD_ID    0x00000004u
 #endif
 
 #ifdef TZM_NO_LOG

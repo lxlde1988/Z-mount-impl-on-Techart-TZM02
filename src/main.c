@@ -4,7 +4,8 @@
  * Key improvements over stock v1.3.0:
  *   1. Continuous 5 ms closed-loop velocity + feedforward + anti-stiction servo.
  *   2. Preserves active lens focal length when stopping down (fixes stock IBIS bug).
- *   3. Safe edge-triggered aperture shortcuts: f/9 toggle MF-park, f/10 home, f/11 cycle lens.
+ *   3. Safe edge-triggered aperture shortcuts: f/1.0 hold for +4.5 mm manual macro,
+ *      f/6.3 toggle MF park, f/7.1 home, f/8.0 cycle lens preset.
  *   4. Coil release on idle/shutdown + clean SERCOM1 teardown on CMD 0x7901.
  *   5. Compile-time switchable debug Flash trace ring (0x16000) stripped in release.
  */
@@ -73,9 +74,15 @@ static const struct servo_cfg AF_CFG = {
 	.dry                 = 0u,
 };
 
-static uint8_t  g_mf_prev;
-static uint8_t  g_mf_due;
-static uint32_t g_mf_edge_ms;
+#define PARK_NONE          0u
+#define PARK_INF           1u
+#define PARK_MACRO         2u
+#define PARK_EXIT_INF      3u
+
+static uint8_t  g_park_mode;
+static uint8_t  g_park_due;
+static uint8_t  g_macro_extended;
+static uint32_t g_park_edge_ms;
 static uint8_t  g_motor_held;
 static uint32_t g_motor_idle_ms;
 static uint8_t  g_af_locked;
@@ -99,13 +106,26 @@ static uint8_t af_retarget(int32_t *target)
 
 static uint8_t af_abort(void)
 {
-	return (uint8_t)(zmount_shutdown_pending() || !zmount_is_af());
+	return (uint8_t)(zmount_shutdown_pending() || !zmount_is_af()
+	                 || zmount_is_macro());
 }
 
 static uint8_t mf_abort(void)
 {
 	int32_t dummy;
 	return (uint8_t)(zmount_shutdown_pending() || !zmount_is_mf()
+	                 || zmount_is_macro() || zmount_peek_target(&dummy));
+}
+
+static uint8_t macro_abort(void)
+{
+	return (uint8_t)(zmount_shutdown_pending() || !zmount_is_macro());
+}
+
+static uint8_t exit_macro_abort(void)
+{
+	int32_t dummy;
+	return (uint8_t)(zmount_shutdown_pending() || zmount_is_macro()
 	                 || zmount_peek_target(&dummy));
 }
 
@@ -196,30 +216,70 @@ static void do_manual_home(void)
 	diag_tally_mark(DIAG_MARK_HOME, (uint8_t)(final_raw >> 8));
 }
 
-static void mf_park_service(int32_t pos)
+static uint8_t wanted_park_mode(void)
 {
 	uint32_t flags = CFG_FLAGS_DEFAULT;
-	uint8_t  mf = zmount_is_mf();
-	int32_t  inf_raw = (int32_t)Z_FOCUS_MIN << 2;
 
+	if (zmount_is_macro()) {
+		return PARK_MACRO;
+	}
+	if (!zmount_is_mf()) {
+		return PARK_NONE;
+	}
 	(void)cfg_read(CFG_TYPE_FLAGS, &flags);
-	if (!(flags & CFG_FLAG_MF_PARK)) {
-		g_mf_due  = 0u;
-		g_mf_prev = mf;
+	return (flags & CFG_FLAG_MF_PARK) ? PARK_INF : PARK_NONE;
+}
+
+static void park_service(int32_t pos)
+{
+	uint8_t wanted = wanted_park_mode();
+
+	if (wanted == PARK_NONE && g_park_mode == PARK_MACRO && g_macro_extended) {
+		g_macro_extended = 0u;
+		g_park_mode      = PARK_EXIT_INF;
+		g_park_due       = 1u;
+		g_park_edge_ms   = millis();
+		diag_tally_mark(0x3Du, PARK_EXIT_INF);
+	} else if (g_park_mode == PARK_EXIT_INF) {
+		if (wanted != PARK_NONE) {
+			g_park_mode    = wanted;
+			g_park_due     = 1u;
+			g_park_edge_ms = millis();
+			diag_tally_mark(0x3Du, wanted);
+		} else {
+			int32_t dummy;
+			if (zmount_peek_target(&dummy)) {
+				g_park_mode = PARK_NONE;
+				g_park_due  = 0u;
+			}
+		}
+	} else if (wanted == PARK_NONE) {
+		g_macro_extended = 0u;
+		g_park_due       = 0u;
+		g_park_mode      = PARK_NONE;
 		return;
+	} else if (wanted != g_park_mode) {
+		if (g_park_mode == PARK_MACRO) {
+			g_macro_extended = 0u;
+		}
+		g_park_due     = 1u;
+		g_park_edge_ms = millis();
+		g_park_mode    = wanted;
+		diag_tally_mark(0x3Du, wanted);
 	}
 
-	if (mf && !g_mf_prev) {
-		g_mf_due     = 1u;
-		g_mf_edge_ms = millis();
-	} else if (!mf) {
-		g_mf_due = 0u;
-	}
-	g_mf_prev = mf;
-
-	if (g_mf_due && (uint32_t)(millis() - g_mf_edge_ms) >= MF_DEBOUNCE_MS) {
-		int32_t err = pos - inf_raw;
-		g_mf_due = 0u;
+	if (g_park_due && (uint32_t)(millis() - g_park_edge_ms) >= MF_DEBOUNCE_MS) {
+		uint8_t mode = g_park_mode;
+		int32_t target_raw = (mode == PARK_MACRO)
+		                     ? ((int32_t)Z_FOCUS_MAX << 2)
+		                     : ((int32_t)Z_FOCUS_MIN << 2);
+		int32_t err = pos - target_raw;
+		g_park_due = 0u;
+		if (mode == PARK_MACRO) {
+			g_macro_extended = 1u;
+		} else if (mode == PARK_EXIT_INF) {
+			g_park_mode = PARK_NONE;
+		}
 		if (err < 0) {
 			err = -err;
 		}
@@ -227,12 +287,16 @@ static void mf_park_service(int32_t pos)
 			struct servo_cfg cfg = AF_CFG;
 			struct servo_result res;
 			cfg.pump        = bus_pump;
-			cfg.abort       = mf_abort;
+			cfg.abort       = (mode == PARK_MACRO) ? macro_abort
+			                  : ((mode == PARK_EXIT_INF) ? exit_macro_abort : mf_abort);
 			cfg.retarget    = 0;
 			cfg.end_release = 1u;
-			servo_move_to(inf_raw, &cfg, &res);
+			servo_move_to(target_raw, &cfg, &res);
 			g_motor_held = 0u;
+			diag_tally_mark(DIAG_MARK_FOCUS, (uint8_t)((mode << 4) | (res.outcome & 0x0Fu)));
 			log_focus_result(&res);
+		} else {
+			diag_tally_mark(0x3Eu, (uint8_t)((pos >> 6) & 0xFFu));
 		}
 	}
 }
@@ -257,6 +321,9 @@ static void dbg_service(void)
 		zmount_dbg_flush(PAGE_ZLOG0, PAGE_ZLOG_N, 1u);
 		zmount_get_hw_snap(&snap);
 		trail_zdat(PAGE_ZDAT_1500, &snap);
+	}
+	if (g_snap150_done) {
+		zmount_dbg_flush(PAGE_ZLOG0, PAGE_ZLOG_N, 0u);
 	}
 }
 #else
@@ -301,8 +368,9 @@ int main(void)
 	af_cfg.retarget = af_retarget;
 	af_cfg.abort    = af_abort;
 
-	g_mf_prev       = zmount_is_mf();
-	g_mf_due        = 0u;
+	g_park_mode      = wanted_park_mode();
+	g_park_due       = 0u;
+	g_macro_extended = 0u;
 	g_motor_held    = 0u;
 	g_af_locked     = 0u;
 	g_locked_target = 0;
@@ -341,24 +409,29 @@ int main(void)
 		if (zmount_take_home_req()) {
 			zmount_set_locked(0u);
 			do_manual_home();
-			g_motor_held = 0u;
-			g_af_locked  = 0u;
-			g_mf_prev    = zmount_is_mf();
-			g_mf_due     = 0u;
+			g_motor_held     = 0u;
+			g_af_locked      = 0u;
+			g_park_mode      = wanted_park_mode();
+			g_park_due       = 0u;
+			g_macro_extended = 0u;
 			continue;
 		}
 
-		if (!zmount_is_af() && g_af_locked) {
+		if ((!zmount_is_af() || zmount_is_macro()) && g_af_locked) {
 			g_af_locked = 0u;
 			zmount_set_locked(0u);
 		}
 
 		if (zmount_take_target(&target_raw)) {
-			if (zmount_is_af()) {
+			if (zmount_is_af() && !zmount_is_macro()) {
 				int32_t clamped = target_raw;
 				int32_t diff_pos;
 				int32_t diff_lock;
 				uint8_t wake;
+				if (g_park_mode == PARK_EXIT_INF) {
+					g_park_mode = PARK_NONE;
+					g_park_due  = 0u;
+				}
 				if (clamped < af_cfg.end_lo) {
 					clamped = af_cfg.end_lo;
 				} else if (clamped > af_cfg.end_hi) {
@@ -400,12 +473,12 @@ int main(void)
 			continue;
 		}
 
-		if (g_motor_held && (!zmount_is_af()
+		if (g_motor_held && (!zmount_is_af() || zmount_is_macro()
 		    || (uint32_t)(millis() - g_motor_idle_ms) >= AF_IDLE_RELEASE_MS)) {
 			motor_release();
 			g_motor_held = 0u;
 		}
 
-		mf_park_service(pos);
+		park_service(pos);
 	}
 }

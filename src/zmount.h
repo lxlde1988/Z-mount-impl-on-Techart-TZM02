@@ -24,6 +24,7 @@ void    zmount_poll(int32_t raw_pos);
 uint8_t zmount_state(void);
 uint8_t zmount_is_af(void);
 uint8_t zmount_is_mf(void);
+uint8_t zmount_is_macro(void);
 uint8_t zmount_shutdown_pending(void);
 
 uint8_t zmount_take_target(int32_t *out_target_raw);
